@@ -115,6 +115,11 @@ USER_CLASSES ?= "buildstats"
 # Use for creating archives for source code used to build recipes
 #INHERIT += "archiver"
 
+# Remove each recipe's work directory once it has built, so TMPDIR stays small.
+# Deployed images, SDKs and packages are kept. To keep a recipe's work directory
+# for debugging, add it to RM_WORK_EXCLUDE (e.g. RM_WORK_EXCLUDE += "linux-xlnx").
+INHERIT += "rm_work"
+
 # Create license (-lic) packages
 LICENSE_CREATE_PACKAGE = "1"
 COPY_LIC_MANIFEST = "1"
