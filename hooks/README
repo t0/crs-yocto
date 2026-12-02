@@ -7,6 +7,12 @@ follows:
 
 	$ git push straylight:autobuild HEAD:rootfs
 
+Each file here (other than post-receive) is a target:
+
+	rootfs   the firmware image and the cosimulation SDK (build-rootfs)
+	cosim    rootfs, then crs-mkids' cosimulation against it, tests in
+	         parallel (build-cosim; fetch-cosim-report brings back its report)
+
 Please see https://t0technology.atlassian.net/wiki/spaces/DH/pages/640778241
 for more information.
 

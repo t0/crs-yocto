@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+
+# Cosimulation autobuild: the firmware image and the cosimulation SDK (as
+# hooks/rootfs builds them), then crs-mkids' cosimulation (c/x86_64/cosim)
+# against them, its tests in parallel. Trigger it with build-cosim (setenv.sh).
+#
+# The console shows one line per step, and the tests' results as they come
+# in. Each step's whole output is in logs/<step>.log in the work tree; the
+# tests' results are in their run directory's report.html
+# (crs-mkids/c/x86_64/cosim/runs/<when>/, beside each test's logs and
+# waveforms), which fetch-cosim-report (setenv.sh) brings back.
+
+# Check prerequisites
+for cmd in git-lfs docker make
+do
+	if ! command -v "$cmd" &> /dev/null
+	then
+		echo "ERROR: $cmd is not installed. It's an essential prerequisite."
+		exit 1
+	fi
+done
+
+oldrev="$1"
+newrev="$2"
+refname="$3"
+
+WORKTREE=autobuild/$newrev-$(echo "$refname" | rev | cut -d/ -f1 | rev)
+echo "Work tree: $WORKTREE"
+if ! git worktree add -d "$WORKTREE" "$newrev"
+then
+	echo "ERROR: git worktree failed."
+	exit 1
+fi
+
+unset GIT_DIR  # figure it out yourself
+cd "$WORKTREE"
+ROOT=$(pwd)
+echo "Autobuild: working directory is $ROOT"
+
+# Vivado, for both halves: the yocto build (bitstream) and the cosimulation's
+# simulation export. Only XILINX_VIVADO: the top-level Makefile refuses to run
+# with settings64.sh sourced, and the cosimulation sources it where it needs it.
+# (Keep in step with the Makefile's and local.conf.sample's.)
+export XILINX_VIVADO=${XILINX_VIVADO:-/opt/xilinx/2025.1/Vivado}
+
+COSIM=crs-mkids/c/x86_64/cosim
+DEPLOY=$ROOT/build/tmp/deploy  # the system-level tests' collateral
+LOGS=$ROOT/logs
+mkdir -p "$LOGS"
+
+# The cosimulation runs in Docker, which sees only $HOME
+case "$ROOT/" in
+	"$HOME"/*) ;;
+	*) echo "ERROR: $ROOT is not under \$HOME; cosimulation's Docker can't see it."; exit 1 ;;
+esac
+
+note() { echo "[$(date '+%H:%M:%S')] $*"; }
+took() { echo "$(( (SECONDS - $1) / 60 ))m$(( (SECONDS - $1) % 60 ))s"; }
+
+# step <name> <command...>: run a command, its output to logs/<name>.log. On
+# failure, show the log's tail and stop.
+step() {
+	local name=$1 start=$SECONDS; shift
+	note "$name ..."
+	if "$@" > "$LOGS/$name.log" 2>&1
+	then
+		note "$name ok ($(took $start))"
+	else
+		note "$name FAILED ($(took $start)); the end of $LOGS/$name.log:"
+		tail -n 40 "$LOGS/$name.log" | sed 's/^/    /'
+		exit 1
+	fi
+}
+
+# The firmware image and the cosimulation SDK (quick, if yocto has them cached)
+step rootfs make rootfs
+
+# The cosimulation itself: the RTL's simulation export and NVC build, then
+# the tests' client.
+step rtl make -C "$COSIM" rtl
+step build make -C "$COSIM" -j"$(nproc)" cosim.so
+
+# The tests, in parallel, the system-level ones booting this build's image
+# (from yocto's deploy directory, as it stands). The console shows each
+# result as it comes in, and pytest's tally; the log has everything.
+note "test ..."
+start=$SECONDS
+make -C "$COSIM" test COSIM_COLLATERAL="$DEPLOY" 2>&1 \
+	| tee "$LOGS/test.log" \
+	| grep --line-buffered -E ' (PASSED|FAILED|ERROR|XPASS|XFAIL) |^=+ .* in [0-9.]+s'
+rc=${PIPESTATUS[0]}
+note "test $([ "$rc" -eq 0 ] && echo ok || echo FAILED) ($(took $start)); log: $LOGS/test.log"
+if [ -f "$COSIM/runs/latest/report.html" ]
+then
+	note "report: $(readlink -f "$COSIM/runs/latest")/report.html"
+fi
+exit "$rc"
