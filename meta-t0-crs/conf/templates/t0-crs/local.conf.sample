@@ -119,6 +119,7 @@ USER_CLASSES ?= "buildstats"
 # Deployed images, SDKs and packages are kept. To keep a recipe's work directory
 # for debugging, add it to RM_WORK_EXCLUDE (e.g. RM_WORK_EXCLUDE += "linux-xlnx").
 INHERIT += "rm_work"
+RM_WORK_EXCLUDE += "crs-rfmux-bitstream"
 
 # Create license (-lic) packages
 LICENSE_CREATE_PACKAGE = "1"
